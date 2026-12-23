@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Control y Conteo General - App</title>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --bg: #121E2C; --card: #1B2A3A; --blue: #1B75D0; --yellow: #FFC72C;
+      --red: #C8102E; --text: #FFFFFF; --muted: #9FB0C0; --border: #2E4256;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); }
+    header {
+      position: sticky; top: 0; z-index: 20; background: #0d1620;
+      border-bottom: 1px solid var(--border); padding: 12px 16px;
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+    }
+    .tabs button, .btn {
+      border: 1px solid var(--border); background: var(--card); color: var(--text);
+      padding: 9px 12px; border-radius: 8px; cursor: pointer; font-weight: 600;
+    }
+    .tabs button.active { background: var(--blue); border-color: var(--blue); }
+    .btn-primary { background: var(--blue); border-color: var(--blue); }
+    .btn-emergency { background: var(--red); border-color: var(--red); }
+    .btn-export { background: #15803d; border-color: #15803d; }
+    main { max-width: 1100px; margin: 16px auto; padding: 0 14px 40px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px; margin-bottom: 14px;
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    input, select, textarea {
+      width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text); font-size: 14px;
+    }
+    textarea { min-height: 76px; resize: vertical; }
+    .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .chip {
+      padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text); font-size: 12px; cursor: pointer;
+    }
+    .chip.active { background: var(--yellow); color: #111; border-color: var(--yellow); font-weight: 700; }
+    .suggestions {
+      position: relative; background: #0d1620; border: 1px solid var(--border);
+      border-radius: 8px; max-height: 220px; overflow-y: auto; margin-top: 4px;
+    }
+    .suggestion-item { padding: 8px 10px; cursor: pointer; border-bottom: 1px solid #1d2c3d; font-size: 13px; }
+    .suggestion-item:hover { background: var(--blue); }
+    .alert-banner {
+      background: rgba(200, 16, 46, 0.2); border: 1px solid var(--red);
+      padding: 10px 14px; border-radius: 10px; margin-bottom: 12px; display: none;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 8px; border-bottom: 1px solid var(--border); text-align: left; }
+    tr.emerg { background: rgba(200, 16, 46, 0.22); }
+    .badge-red { background: var(--red); padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 700; }
+    .hidden { display: none; }
+    .status-msg { font-size: 13px; color: var(--yellow); margin-top: 8px; }
+    .config-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+
+    /* Modal de Emergencia con Fotografía */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72);
+      display: none; align-items: center; justify-content: center;
+      padding: 16px; z-index: 100;
+    }
+    .modal-card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 18px; width: 100%; max-width: 480px;
+      border-top: 4px solid var(--red);
+    }
+    .preview-box {
+      margin-top: 10px; display: none; gap: 10px; align-items: center;
+      background: var(--bg); padding: 8px; border-radius: 8px; border: 1px solid var(--border);
+    }
+    .preview-box img { width: 76px; height: 76px; object-fit: cover; border-radius: 6px; }
+  </style>
+</head>
+<body>
+<header>
+  <div>
+    <strong>CONTROL Y CONTEO GENERAL</strong>
+    <span id="syncBadge" style="margin-left:10px;font-size:12px;color:#9FB0C0;">Sin enlace Apps Script</span>
+  </div>
+  <div class="tabs">
+    <button id="tabCapture" class="active" type="button" onclick="switchTab('capture')">Capturar</button>
+    <button id="tabMonitor" type="button" onclick="switchTab('monitor')">Monitor (<span id="countRows">0</span>)</button>
+    <button id="tabConfig" type="button" onclick="switchTab('config')">Catálogo / Talonarios</button>
+    <button class="btn btn-emergency" type="button" onclick="triggerEmergency()">🚨 Emergencia Gabriel</button>
+  </div>
+</header>
+
+<main>
+  <div id="alertBanner" class="alert-banner"></div>
+
+  <section id="view-capture" class="card">
+    <div class="grid">
+      <div>
+        <label>Integrantes del grupo (dinámico)</label>
+        <input id="grupoInput" placeholder="Ej. Yessenia + Carlos" />
+        <div class="pill-row" id="personasChips"></div>
+      </div>
+      <div>
+        <label>Talonario asignado (rango E-0001 a E-9999)</label>
+        <select id="talonarioSelect"></select>
+      </div>
+      <div>
+        <label>Folio Marbete (E-0001 a E-9999)</label>
+        <input id="folioInput" value="E-0100" maxlength="6" oninput="formatFolio(this)" />
+      </div>
+      <div>
+        <label>Hora automática (bloqueada)</label>
+        <input id="horaAuto" disabled />
+      </div>
+    </div>
+
+    <div class="grid" style="margin-top:12px;">
+      <div>
+        <label>Sección</label>
+        <select id="seccionSelect"></select>
+      </div>
+      <div>
+        <label>Nivel / Rack / Posición</label>
+        <input id="nivelRackInput" placeholder="Ej. N2-R14" />
+      </div>
+      <div>
+        <label>Estado de envase</label>
+        <select id="estadoEnvase">
+          <option value="CERRADO">CERRADO</option>
+          <option value="ABIERTO">ABIERTO / PARCIAL</option>
+        </select>
+      </div>
+      <div style="display:flex;align-items:flex-end;">
+        <button class="btn btn-emergency" type="button" style="width:100%;" onclick="toggleSinCod()">⚠️ SIN-COD / Emergencia</button>
+      </div>
+    </div>
+
+    <div style="margin-top:12px;">
+      <label>Buscador predictivo SKU / Descripción (6,000+ ítems)</label>
+      <input id="skuSearch" placeholder="Escribe código o palabra clave..." oninput="renderSuggestions()" />
+      <div id="suggestionsBox" class="suggestions hidden"></div>
+    </div>
+
+    <div class="grid" style="margin-top:12px;">
+      <div><label>Familia</label><input id="familiaInput" readonly /></div>
+      <div><label>Código SKU</label><input id="codigoInput" readonly /></div>
+      <div><label>Descripción</label><input id="descripcionInput" /></div>
+      <div><label>Medida</label><input id="medidaInput" placeholder="KG, LTS, GAL, UND, BDN, BRL, TOM" /></div>
+    </div>
+
+    <div class="grid" style="margin-top:12px;">
+      <div><label>Cantidad física</label><input id="cantidadInput" type="number" step="any" /></div>
+      <div><label>Observaciones</label><input id="obsInput" placeholder="Lote, tarima, detalle..." /></div>
+      <div style="display:flex;align-items:flex-end;">
+        <button class="btn btn-primary" type="button" style="width:100%;" onclick="saveCount()">Guardar Conteo</button>
+      </div>
+    </div>
+    <div id="captureMsg" class="status-msg"></div>
+  </section>
+
+  <section id="view-monitor" class="card hidden">
+    <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;margin-bottom:10px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <input id="filterText" placeholder="Filtrar SKU, folio, grupo o rack..." oninput="renderMonitor()" style="width:240px;" />
+        <label style="display:inline-flex;align-items:center;gap:6px;margin:0;">
+          <input type="checkbox" id="filterEmerg" onchange="renderMonitor()" style="width:auto;" /> Solo emergencias / SIN-COD
+        </label>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn" type="button" onclick="syncFromSheets()">Actualizar en vivo</button>
+        <button class="btn btn-export" type="button" onclick="exportXLSX()">Exportar .XLSX</button>
+      </div>
+    </div>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>Hora</th><th>Grupo</th><th>Folio</th><th>Ubicación</th><th>Familia</th>
+            <th>SKU</th><th>Descripción</th><th>Cantidad</th><th>Medida</th><th>Emerg.</th><th>OK</th>
+          </tr>
+        </thead>
+        <tbody id="monitorBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="view-config" class="card hidden">
+    <div class="config-head">
+      <h3 style="margin:0;">Panel de Administración (Gabriel)</h3>
+      <button class="btn" type="button" onclick="lockAdmin()">🔒 Bloquear admin</button>
+    </div>
+
+    <h3 style="margin-top:16px;">1. Enlace Google Apps Script</h3>
+    <div class="grid">
+      <input id="scriptUrlInput" placeholder="https://script.google.com/macros/s/.../exec" />
+      <button class="btn btn-primary" type="button" onclick="saveScriptUrl()">Guardar y Probar Enlace</button>
+    </div>
+
+    <h3 style="margin-top:20px;">2. Importar Catálogo CCORP (.XLSX)</h3>
+    <input type="file" accept=".xlsx,.xls" onchange="importCatalogXLSX(event)" />
+    <div id="catalogMsg" class="status-msg"></div>
+
+    <h3 style="margin-top:20px;">3. Agregar Sección / Nivel</h3>
+    <div class="grid">
+      <input id="newSec" placeholder="Sección (ej. N)" />
+      <input id="newNivel" placeholder="Nivel (ej. N1-N4)" />
+      <input id="newSecDesc" placeholder="Descripción" />
+      <button class="btn" type="button" onclick="addSection()">Agregar Sección</button>
+    </div>
+
+    <h3 style="margin-top:20px;">4. Asignar Talonario a Grupo</h3>
+    <div class="grid">
+      <input id="talGrupo" placeholder="Grupo (ej. Yessenia + Carlos)" />
+      <input id="talInicio" placeholder="E-0100" />
+      <input id="talFin" placeholder="E-0201" />
+      <button class="btn" type="button" onclick="assignTalonario()">Registrar Talonario</button>
+    </div>
+  </section>
+</main>
+
+<!-- Modal Emergencia Gabriel con Fotografía -->
+<div id="emergencyModal" class="modal-backdrop">
+  <div class="modal-card">
+    <h3 style="margin:0 0 12px;">🚨 Emergencia Gabriel</h3>
+    <label>Motivo (ej. Código no existe, Apoyo con lote/medida)</label>
+    <input id="emMotivo" placeholder="Escribe el motivo..." />
+
+    <label style="margin-top:10px;">Detalle adicional (opcional)</label>
+    <textarea id="emDetalle" placeholder="Describe qué ocurre en el rack..."></textarea>
+
+    <label style="margin-top:10px;">Fotografía (opcional — cámara trasera o galería)</label>
+    <input id="emFotoInput" type="file" accept="image/*" capture="environment" onchange="handleEmergencyPhoto(event)" />
+
+    <div id="emPreviewBox" class="preview-box">
+      <img id="emPreviewImg" alt="Vista previa" />
+      <div style="flex:1;">
+        <div id="emPreviewInfo" style="font-size:12px;color:#9FB0C0;"></div>
+        <button type="
