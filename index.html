@@ -140,7 +140,7 @@
 
     <div style="margin-top:12px;">
       <label>Buscador predictivo SKU / Descripción (6,000+ ítems)</label>
-      <input id="skuSearch" placeholder="Escribe código o palabra clave..." oninput="renderSuggestions()" />
+      <input id="skuSearch" placeholder="Escribe código SKU (ej. 001001) o palabra clave..." oninput="renderSuggestions()" />
       <div id="suggestionsBox" class="suggestions hidden"></div>
     </div>
 
@@ -252,7 +252,7 @@
 <script>
   const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxmTuZT6wNg4Yd5F46lfASzJoaYvVwjuJ1PDIq_N__JirqHB7-NNZhg9zl1BjnXmQ67CA/exec";
   const ADMIN_PIN = "2026";
-  const PEOPLE = ["Tito" , "Alejandro", "Rony", "Isaac", "Claudia", "Josué", "Alejandro", "Ruben" , "Gabriel"];
+  const PEOPLE = ["Tito", "Alejandro", "Rony", "Isaac", "Claudia", "Josué", "Ruben", "Gabriel"];
 
   function readStorage(key, fallback) {
     try {
@@ -380,27 +380,79 @@
       : "";
   }
 
+  function normalizeSearch_(val) {
+    return String(val || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .trim();
+  }
+
+  function normalizeCode_(val) {
+    // Conserva los ceros a la izquierda (ej. 001001) y quita solo espacios/símbolos
+    return normalizeSearch_(val).replace(/[^a-z0-9]/g, "");
+  }
+
   function renderSuggestions() {
     if (sinCodActive) return;
-    const q = document.getElementById("skuSearch").value.trim().toLowerCase();
+    const rawQ = document.getElementById("skuSearch").value || "";
+    const q = normalizeSearch_(rawQ);
+    const qCode = normalizeCode_(rawQ);
     const box = document.getElementById("suggestionsBox");
-    if (q.length < 2 || !catalog.length) { box.classList.add("hidden"); return; }
-    const matches = [];
-    for (let i = 0; i < catalog.length && matches.length < 25; i++) {
-      const it = catalog[i];
-      if (`${it.codigo} ${it.descripcion} ${it.familia}`.toLowerCase().includes(q)) matches.push(it);
+
+    if (q.length < 1 || !catalog.length) {
+      box.classList.add("hidden");
+      return;
     }
-    box.innerHTML = matches.map((it, idx) =>
-      `<div class="suggestion-item" onclick="selectCatalog(${idx})" data-sku="${encodeURIComponent(JSON.stringify(it))}">
-        <strong>${it.codigo}</strong> · ${it.descripcion} <span style="color:#9FB0C0;">(${it.familia} · ${it.medida})</span>
-      </div>`
-    ).join("");
+
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const matches = [];
+
+    for (let i = 0; i < catalog.length && matches.length < 30; i++) {
+      const it = catalog[i];
+      const codeRaw = String(it.codigo || "");
+      const codeNorm = normalizeSearch_(codeRaw);
+      const codeAlnum = normalizeCode_(codeRaw);
+      const descNorm = normalizeSearch_(it.descripcion);
+      const famNorm = normalizeSearch_(it.familia);
+      const fullText = `${codeNorm} ${descNorm} ${famNorm}`;
+
+      const matchByCode =
+        qCode.length > 0 && (codeAlnum.includes(qCode) || codeNorm.includes(q));
+      const matchByTokens = tokens.every((t) => fullText.includes(t));
+
+      if (matchByCode || matchByTokens) {
+        matches.push(it);
+      }
+    }
+
+    // Prioriza coincidencias exactas o por prefijo respetando ceros a la izquierda
+    matches.sort((a, b) => {
+      const aCode = normalizeCode_(a.codigo);
+      const bCode = normalizeCode_(b.codigo);
+      const aExact = qCode && aCode === qCode ? 0 : 1;
+      const bExact = qCode && bCode === qCode ? 0 : 1;
+      if (aExact !== bExact) return aExact - bExact;
+
+      const aStarts = qCode && aCode.startsWith(qCode) ? 0 : 1;
+      const bStarts = qCode && bCode.startsWith(qCode) ? 0 : 1;
+      return aStarts - bStarts;
+    });
+
+    box.innerHTML = matches
+      .map((it) => {
+        const encoded = encodeURIComponent(JSON.stringify(it));
+        return `<div class="suggestion-item" onclick="selectCatalog(this)" data-sku="${encoded}">
+          <strong>${it.codigo || "SIN-COD"}</strong> · ${it.descripcion || ""} <span style="color:#9FB0C0;">(${it.familia || ""} · ${it.medida || ""})</span>
+        </div>`;
+      })
+      .join("");
+
     box.classList.toggle("hidden", matches.length === 0);
   }
 
-  function selectCatalog(idx) {
-    const items = document.querySelectorAll("#suggestionsBox .suggestion-item");
-    const it = JSON.parse(decodeURIComponent(items[idx].dataset.sku));
+  function selectCatalog(el) {
+    const it = JSON.parse(decodeURIComponent(el.dataset.sku));
     document.getElementById("familiaInput").value = it.familia || "";
     document.getElementById("codigoInput").value = it.codigo || "";
     document.getElementById("descripcionInput").value = it.descripcion || "";
@@ -596,13 +648,36 @@
       try {
         const wb = XLSX.read(new Uint8Array(e.target.result), { type: "array" });
         const sheet = wb.Sheets[wb.SheetNames[0]];
-        const rows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
-        catalog = rows.map(r => ({
-          familia: String(r.FAMILIA || r.familia || "").trim(),
-          codigo: String(r.CODIGO || r.codigo || r.SKU || "").trim(),
-          descripcion: String(r.DESCRIPCION || r.descripcion || "").trim(),
-          medida: String(r.MEDIDA || r.medida || r.UNIDAD_BASE || "").trim()
-        })).filter(x => x.codigo || x.descripcion);
+        const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: "" });
+
+        if (!matrix.length) {
+          document.getElementById("catalogMsg").textContent = "El archivo está vacío.";
+          return;
+        }
+
+        const firstRow = matrix[0].map((v) => String(v || "").trim().toUpperCase());
+        const hasHeaders =
+          firstRow.includes("FAMILIA") ||
+          firstRow.includes("CODIGO") ||
+          firstRow.includes("SKU") ||
+          firstRow.includes("DESCRIPCION");
+
+        const startIdx = hasHeaders ? 1 : 0;
+        const idxFam = hasHeaders ? Math.max(0, firstRow.indexOf("FAMILIA")) : 0;
+        const idxCod = hasHeaders
+          ? (firstRow.indexOf("CODIGO") !== -1 ? firstRow.indexOf("CODIGO") : firstRow.indexOf("SKU"))
+          : 1;
+        const idxDesc = hasHeaders ? firstRow.indexOf("DESCRIPCION") : 2;
+        const idxMed = hasHeaders
+          ? (firstRow.indexOf("MEDIDA") !== -1 ? firstRow.indexOf("MEDIDA") : firstRow.indexOf("UNIDAD_BASE"))
+          : 3;
+
+        catalog = matrix.slice(startIdx).map((row) => ({
+          familia: String(row[idxFam] ?? "").trim(),
+          codigo: String(row[idxCod] ?? "").trim(),
+          descripcion: String(row[idxDesc] ?? "").trim(),
+          medida: String(row[idxMed] ?? "").trim()
+        })).filter((x) => x.codigo || x.descripcion);
 
         document.getElementById("catalogMsg").textContent = `Cargados ${catalog.length} ítems desde .xlsx.`;
         if (catalog.length) {
@@ -648,7 +723,12 @@
       }
       if (Array.isArray(json.catalogo) && json.catalogo.length > 1) {
         const [, ...cRows] = json.catalogo;
-        catalog = cRows.map(r => ({ familia: r[0], codigo: r[1], descripcion: r[2], medida: r[3] }));
+        catalog = cRows.map(r => ({
+          familia: String(r[0] ?? ""),
+          codigo: String(r[1] ?? ""),
+          descripcion: String(r[2] ?? ""),
+          medida: String(r[3] ?? "")
+        }));
       }
       updateSyncBadge("Conectado a Drive");
     } catch (err) {
