@@ -238,4 +238,451 @@
       <img id="emPreviewImg" alt="Vista previa" />
       <div style="flex:1;">
         <div id="emPreviewInfo" style="font-size:12px;color:#9FB0C0;"></div>
-        <button type="
+        <button type="button" class="btn" style="margin-top:6px;padding:5px 10px;font-size:12px;" onclick="clearEmergencyPhoto()">Quitar foto</button>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:8px;margin-top:14px;">
+      <button id="btnSendEm" type="button" class="btn btn-emergency" style="flex:1;" onclick="sendEmergency()">Enviar Alerta</button>
+      <button type="button" class="btn" onclick="closeEmergencyModal()">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxmTuZT6wNg4Yd5F46lfASzJoaYvVwjuJ1PDIq_N__JirqHB7-NNZhg9zl1BjnXmQ67CA/exec";
+  const ADMIN_PIN = "2026";
+  const PEOPLE = ["Yessenia", "Carlos", "Astrid", "Claudia", "Josué", "Alejandro", "Gabriel Arr."];
+
+  function readStorage(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  let catalog = [];
+  let counts = readStorage("inv_counts_v2", []);
+  let sections = readStorage("inv_sections_v2", ["A","B","C","D","E","F","G","H","I","J","K","L","M"]);
+  let talonarios = readStorage("inv_tal_v2", [
+    { id: "T-01", grupo: "Yessenia + Carlos", inicio: "E-0100", fin: "E-0201" }
+  ]);
+  let scriptUrl = localStorage.getItem("inv_script_url") || DEFAULT_SCRIPT_URL;
+  let sinCodActive = false;
+
+  // Variables para foto de emergencia
+  let emFotoBase64 = "";
+  let emFotoMime = "image/jpeg";
+
+  function init() {
+    try {
+      document.getElementById("scriptUrlInput").value = scriptUrl;
+      updateSyncBadge();
+      renderPeopleChips();
+      renderSections();
+      renderTalonarios();
+      renderMonitor();
+      const tickClock = () => {
+        document.getElementById("horaAuto").value = new Date().toLocaleString("es-GT", { hour12: false });
+      };
+      tickClock();
+      setInterval(tickClock, 1000);
+      if (scriptUrl) syncFromSheets();
+    } catch (err) {
+      console.error("Error en init:", err);
+    }
+  }
+
+  function updateSyncBadge(label) {
+    const el = document.getElementById("syncBadge");
+    if (label) {
+      el.textContent = label;
+      return;
+    }
+    el.textContent = scriptUrl ? "Conectado a Drive" : "Sin enlace Apps Script";
+  }
+
+  function switchTab(tab) {
+    if (tab === "config" && sessionStorage.getItem("inv_admin_ok") !== "1") {
+      const pin = prompt("PIN de administración (solo Gabriel):");
+      if (pin !== ADMIN_PIN) {
+        alert("PIN incorrecto.");
+        return;
+      }
+      sessionStorage.setItem("inv_admin_ok", "1");
+    }
+
+    ["capture", "monitor", "config"].forEach(t => {
+      document.getElementById("view-" + t).classList.toggle("hidden", t !== tab);
+      document.getElementById("tab" + t.charAt(0).toUpperCase() + t.slice(1)).classList.toggle("active", t === tab);
+    });
+    if (tab === "monitor") renderMonitor();
+  }
+
+  function lockAdmin() {
+    sessionStorage.removeItem("inv_admin_ok");
+    switchTab("capture");
+  }
+
+  function renderPeopleChips() {
+    const box = document.getElementById("personasChips");
+    box.innerHTML = "";
+    PEOPLE.forEach(p => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip";
+      b.textContent = p;
+      b.onclick = () => {
+        const input = document.getElementById("grupoInput");
+        const parts = input.value.split("+").map(s => s.trim()).filter(Boolean);
+        if (parts.includes(p)) {
+          input.value = parts.filter(x => x !== p).join(" + ");
+          b.classList.remove("active");
+        } else {
+          parts.push(p);
+          input.value = parts.join(" + ");
+          b.classList.add("active");
+        }
+      };
+      box.appendChild(b);
+    });
+  }
+
+  function renderSections() {
+    const sel = document.getElementById("seccionSelect");
+    sel.innerHTML = sections.map(s => `<option value="${s}">${s}</option>`).join("");
+  }
+
+  function renderTalonarios() {
+    const sel = document.getElementById("talonarioSelect");
+    sel.innerHTML = talonarios.map(t => `<option value="${t.inicio}-${t.fin}">${t.grupo} (${t.inicio} a ${t.fin})</option>`).join("");
+  }
+
+  function formatFolio(el) {
+    const digits = el.value.replace(/\D/g, "").slice(0, 4);
+    el.value = "E-" + digits;
+  }
+
+  function folioNum(f) {
+    const n = parseInt((f || "").replace(/\D/g, ""), 10);
+    return Number.isNaN(n) ? -1 : n;
+  }
+
+  function toggleSinCod() {
+    sinCodActive = !sinCodActive;
+    document.getElementById("codigoInput").value = sinCodActive ? "SIN-COD" : "";
+    document.getElementById("familiaInput").value = sinCodActive ? "EMERGENCIA" : "";
+    document.getElementById("codigoInput").readOnly = !sinCodActive;
+    document.getElementById("captureMsg").textContent = sinCodActive
+      ? "Modo SIN-COD activo: el registro quedará resaltado en rojo."
+      : "";
+  }
+
+  function renderSuggestions() {
+    if (sinCodActive) return;
+    const q = document.getElementById("skuSearch").value.trim().toLowerCase();
+    const box = document.getElementById("suggestionsBox");
+    if (q.length < 2 || !catalog.length) { box.classList.add("hidden"); return; }
+    const matches = [];
+    for (let i = 0; i < catalog.length && matches.length < 25; i++) {
+      const it = catalog[i];
+      if (`${it.codigo} ${it.descripcion} ${it.familia}`.toLowerCase().includes(q)) matches.push(it);
+    }
+    box.innerHTML = matches.map((it, idx) =>
+      `<div class="suggestion-item" onclick="selectCatalog(${idx})" data-sku="${encodeURIComponent(JSON.stringify(it))}">
+        <strong>${it.codigo}</strong> · ${it.descripcion} <span style="color:#9FB0C0;">(${it.familia} · ${it.medida})</span>
+      </div>`
+    ).join("");
+    box.classList.toggle("hidden", matches.length === 0);
+  }
+
+  function selectCatalog(idx) {
+    const items = document.querySelectorAll("#suggestionsBox .suggestion-item");
+    const it = JSON.parse(decodeURIComponent(items[idx].dataset.sku));
+    document.getElementById("familiaInput").value = it.familia || "";
+    document.getElementById("codigoInput").value = it.codigo || "";
+    document.getElementById("descripcionInput").value = it.descripcion || "";
+    document.getElementById("medidaInput").value = it.medida || "";
+    document.getElementById("suggestionsBox").classList.add("hidden");
+  }
+
+  async function postToScript(bodyObj) {
+    if (!scriptUrl) return;
+    try {
+      await fetch(scriptUrl, {
+        method: "POST",
+        mode: "no-cors",
+        headers: { "Content-Type": "text/plain" },
+        body: JSON.stringify(bodyObj)
+      });
+    } catch (err) {
+      console.warn("Error enviando a Apps Script:", err);
+    }
+  }
+
+  async function saveCount() {
+    const folio = document.getElementById("folioInput").value.trim();
+    const n = folioNum(folio);
+    if (n < 1 || n > 9999) {
+      alert("El folio debe ir de E-0001 a E-9999.");
+      return;
+    }
+    const tal = document.getElementById("talonarioSelect").value;
+    if (tal && tal.includes("-")) {
+      const [ini, fin] = tal.split("-");
+      if (n < folioNum(ini) || n > folioNum(fin)) {
+        alert(`El folio ${folio} está fuera del talonario asignado (${ini} a ${fin}).`);
+        return;
+      }
+    }
+
+    const row = {
+      timestamp: new Date().toLocaleString("es-GT", { hour12: false }),
+      grupo: document.getElementById("grupoInput").value.trim(),
+      talonario: tal,
+      folio,
+      seccion: document.getElementById("seccionSelect").value,
+      nivelRack: document.getElementById("nivelRackInput").value.trim(),
+      familia: document.getElementById("familiaInput").value.trim(),
+      codigoSku: document.getElementById("codigoInput").value.trim() || (sinCodActive ? "SIN-COD" : ""),
+      descripcion: document.getElementById("descripcionInput").value.trim(),
+      cantidadFisica: document.getElementById("cantidadInput").value,
+      medida: document.getElementById("medidaInput").value.trim(),
+      estadoEnvase: document.getElementById("estadoEnvase").value,
+      observaciones: document.getElementById("obsInput").value.trim(),
+      esEmergenciaSinCod: sinCodActive || (document.getElementById("codigoInput").value === "SIN-COD"),
+      estadoAlertaGabriel: "NINGUNA",
+      validadoOk: false
+    };
+
+    counts.unshift(row);
+    try { localStorage.setItem("inv_counts_v2", JSON.stringify(counts)); } catch (_) {}
+    renderMonitor();
+
+    await postToScript({ accion: "guardar_conteo", data: row });
+
+    const next = String(Math.min(9999, n + 1)).padStart(4, "0");
+    document.getElementById("folioInput").value = "E-" + next;
+    document.getElementById("cantidadInput").value = "";
+    document.getElementById("obsInput").value = "";
+    document.getElementById("captureMsg").textContent = `Guardado ${folio} en ${row.seccion}/${row.nivelRack}.`;
+  }
+
+  /* --- Emergencia Gabriel con Fotografía --- */
+  function triggerEmergency() {
+    document.getElementById("emDetalle").value = document.getElementById("descripcionInput").value.trim();
+    document.getElementById("emergencyModal").style.display = "flex";
+  }
+
+  function closeEmergencyModal() {
+    document.getElementById("emergencyModal").style.display = "none";
+  }
+
+  function compressImage(file, maxWidth = 1280, quality = 0.75) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const scale = Math.min(1, maxWidth / img.width);
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+          const dataUrl = canvas.toDataURL("image/jpeg", quality);
+          const base64 = dataUrl.split(",")[1] || "";
+          const approxKb = Math.round((base64.length * 3) / 4 / 1024);
+          resolve({ base64, mime: "image/jpeg", dataUrl, approxKb });
+        };
+        img.onerror = reject;
+        img.src = reader.result;
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function handleEmergencyPhoto(evt) {
+    const file = evt.target.files && evt.target.files[0];
+    if (!file) return;
+    try {
+      const comp = await compressImage(file);
+      emFotoBase64 = comp.base64;
+      emFotoMime = comp.mime;
+      document.getElementById("emPreviewImg").src = comp.dataUrl;
+      document.getElementById("emPreviewInfo").textContent = `Foto lista (~${comp.approxKb} KB)`;
+      document.getElementById("emPreviewBox").style.display = "flex";
+    } catch (err) {
+      alert("No se pudo procesar la foto: " + err.message);
+    }
+  }
+
+  function clearEmergencyPhoto() {
+    emFotoBase64 = "";
+    emFotoMime = "image/jpeg";
+    document.getElementById("emFotoInput").value = "";
+    document.getElementById("emPreviewBox").style.display = "none";
+    document.getElementById("emPreviewImg").src = "";
+    document.getElementById("emPreviewInfo").textContent = "";
+  }
+
+  async function sendEmergency() {
+    const motivo = document.getElementById("emMotivo").value.trim() || "EMERGENCIA";
+    const detalle = document.getElementById("emDetalle").value.trim();
+    const tieneFoto = Boolean(emFotoBase64);
+    const payload = {
+      accion: "alerta_gabriel",
+      grupo: document.getElementById("grupoInput").value.trim(),
+      talonario: document.getElementById("talonarioSelect").value,
+      folio: document.getElementById("folioInput").value.trim(),
+      seccion: document.getElementById("seccionSelect").value,
+      nivelRack: document.getElementById("nivelRackInput").value.trim(),
+      motivo,
+      detalle,
+      fotoBase64: emFotoBase64 || "",
+      fotoMime: emFotoMime
+    };
+
+    const btn = document.getElementById("btnSendEm");
+    btn.disabled = true;
+    btn.textContent = "Enviando...";
+
+    try {
+      await postToScript(payload);
+      const banner = document.getElementById("alertBanner");
+      banner.style.display = "block";
+      banner.textContent = `🚨 Alerta enviada a Gabriel Arredondo — Folio ${payload.folio} (${payload.seccion} / ${payload.nivelRack}): ${payload.motivo}${tieneFoto ? " [con foto]" : ""}`;
+
+      document.getElementById("emMotivo").value = "";
+      document.getElementById("emDetalle").value = "";
+      clearEmergencyPhoto();
+      closeEmergencyModal();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Enviar Alerta";
+    }
+  }
+  /* ------------------------------------------ */
+
+  function renderMonitor() {
+    const q = (document.getElementById("filterText")?.value || "").toLowerCase();
+    const onlyEmerg = document.getElementById("filterEmerg")?.checked || false;
+    const filtered = counts.filter(r => {
+      const isEm = r.esEmergenciaSinCod || r.codigoSku === "SIN-COD";
+      if (onlyEmerg && !isEm) return false;
+      return `${r.grupo} ${r.folio} ${r.seccion} ${r.nivelRack} ${r.codigoSku} ${r.descripcion}`.toLowerCase().includes(q);
+    });
+    document.getElementById("countRows").textContent = counts.length;
+    document.getElementById("monitorBody").innerHTML = filtered.map(r => {
+      const isEm = r.esEmergenciaSinCod || r.codigoSku === "SIN-COD";
+      return `<tr class="${isEm ? "emerg" : ""}">
+        <td>${r.timestamp || ""}</td><td>${r.grupo || ""}</td><td>${r.folio || ""}</td>
+        <td>${r.seccion || ""} / ${r.nivelRack || ""}</td><td>${r.familia || ""}</td>
+        <td>${r.codigoSku || ""}</td><td>${r.descripcion || ""}</td>
+        <td>${r.cantidadFisica || ""}</td><td>${r.medida || ""}</td>
+        <td>${isEm ? '<span class="badge-red">SIN-COD</span>' : ""}</td>
+        <td>${r.validadoOk ? "SI" : "NO"}</td>
+      </tr>`;
+    }).join("");
+  }
+
+  function importCatalogXLSX(evt) {
+    const file = evt.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async (e) => {
+      try {
+        const wb = XLSX.read(new Uint8Array(e.target.result), { type: "array" });
+        const sheet = wb.Sheets[wb.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+        catalog = rows.map(r => ({
+          familia: String(r.FAMILIA || r.familia || "").trim(),
+          codigo: String(r.CODIGO || r.codigo || r.SKU || "").trim(),
+          descripcion: String(r.DESCRIPCION || r.descripcion || "").trim(),
+          medida: String(r.MEDIDA || r.medida || r.UNIDAD_BASE || "").trim()
+        })).filter(x => x.codigo || x.descripcion);
+
+        document.getElementById("catalogMsg").textContent = `Cargados ${catalog.length} ítems desde .xlsx.`;
+        if (catalog.length) {
+          await postToScript({ accion: "importar_catalogo", items: catalog });
+        }
+      } catch (err) {
+        document.getElementById("catalogMsg").textContent = "Error al leer .xlsx: " + err.message;
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  function exportXLSX() {
+    const ws = XLSX.utils.json_to_sheet(counts);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "CONTEOS");
+    XLSX.writeFile(wb, `CONTEO_GENERAL_${new Date().toISOString().slice(0,10)}.xlsx`);
+  }
+
+  function saveScriptUrl() {
+    scriptUrl = document.getElementById("scriptUrlInput").value.trim();
+    try { localStorage.setItem("inv_script_url", scriptUrl); } catch (_) {}
+    updateSyncBadge();
+    syncFromSheets();
+  }
+
+  async function syncFromSheets() {
+    if (!scriptUrl) return;
+    try {
+      const res = await fetch(scriptUrl, { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const json = await res.json();
+      if (Array.isArray(json.conteos) && json.conteos.length > 1) {
+        const [, ...rows] = json.conteos;
+        counts = rows.map(r => ({
+          timestamp: r[0], grupo: r[1], talonario: r[2], folio: r[3], seccion: r[4], nivelRack: r[5],
+          familia: r[6], codigoSku: r[7], descripcion: r[8], cantidadFisica: r[9], medida: r[10],
+          estadoEnvase: r[11], observaciones: r[12],
+          esEmergenciaSinCod: r[13] === "SI", estadoAlertaGabriel: r[14], validadoOk: r[15] === "SI"
+        })).reverse();
+        try { localStorage.setItem("inv_counts_v2", JSON.stringify(counts)); } catch (_) {}
+        renderMonitor();
+      }
+      if (Array.isArray(json.catalogo) && json.catalogo.length > 1) {
+        const [, ...cRows] = json.catalogo;
+        catalog = cRows.map(r => ({ familia: r[0], codigo: r[1], descripcion: r[2], medida: r[3] }));
+      }
+      updateSyncBadge("Conectado a Drive");
+    } catch (err) {
+      console.warn("No se pudo sincronizar con Sheets:", err);
+      updateSyncBadge("Modo local / sin enlace");
+    }
+  }
+
+  async function addSection() {
+    const sec = document.getElementById("newSec").value.trim();
+    if (!sec) return;
+    if (!sections.includes(sec)) sections.push(sec);
+    try { localStorage.setItem("inv_sections_v2", JSON.stringify(sections)); } catch (_) {}
+    renderSections();
+    await postToScript({
+      accion: "agregar_seccion",
+      seccion: sec,
+      nivel: document.getElementById("newNivel").value.trim(),
+      descripcion: document.getElementById("newSecDesc").value.trim()
+    });
+  }
+
+  async function assignTalonario() {
+    const grupo = document.getElementById("talGrupo").value.trim();
+    const inicio = document.getElementById("talInicio").value.trim();
+    const fin = document.getElementById("talFin").value.trim();
+    if (!grupo || !inicio || !fin) return;
+    talonarios.push({ id: "T-" + (talonarios.length + 1), grupo, inicio, fin });
+    try { localStorage.setItem("inv_tal_v2", JSON.stringify(talonarios)); } catch (_) {}
+    renderTalonarios();
+    await postToScript({ accion: "asignar_talonario", grupo, folioInicio: inicio, folioFin: fin });
+  }
+
+  init();
+</script>
+</body>
+</html>
