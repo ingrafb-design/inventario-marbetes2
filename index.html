@@ -104,12 +104,12 @@
         <div class="pill-row" id="personasChips"></div>
       </div>
       <div>
-        <label>Talonario asignado (rango E-0001 a E-9999)</label>
+        <label>Talonario asignado</label>
         <select id="talonarioSelect"></select>
       </div>
       <div>
-        <label>Folio Marbete (E-0001 a E-9999)</label>
-        <input id="folioInput" value="E-0100" maxlength="6" oninput="formatFolio(this)" />
+        <label>Folio Marbete (ej. E-0100 o G-0001)</label>
+        <input id="folioInput" value="E-0100" maxlength="10" oninput="formatFolio(this)" />
       </div>
       <div>
         <label>Hora automática (bloqueada)</label>
@@ -214,8 +214,8 @@
     <h3 style="margin-top:20px;">4. Asignar Talonario a Grupo</h3>
     <div class="grid">
       <input id="talGrupo" placeholder="Grupo (ej. Yessenia + Carlos)" />
-      <input id="talInicio" placeholder="E-0100" />
-      <input id="talFin" placeholder="E-0201" />
+      <input id="talInicio" placeholder="Ej. E-0100 o G-0001" />
+      <input id="talFin" placeholder="Ej. E-0201 o G-0100" />
       <button class="btn" type="button" onclick="assignTalonario()">Registrar Talonario</button>
     </div>
   </section>
@@ -357,12 +357,11 @@
 
   function renderTalonarios() {
     const sel = document.getElementById("talonarioSelect");
-    sel.innerHTML = talonarios.map(t => `<option value="${t.inicio}-${t.fin}">${t.grupo} (${t.inicio} a ${t.fin})</option>`).join("");
+    sel.innerHTML = talonarios.map(t => `<option value="${t.inicio}|${t.fin}">${t.grupo} (${t.inicio} a ${t.fin})</option>`).join("");
   }
 
   function formatFolio(el) {
-    const digits = el.value.replace(/\D/g, "").slice(0, 4);
-    el.value = "E-" + digits;
+    el.value = el.value.toUpperCase().replace(/[^A-Z0-9-]/g, "");
   }
 
   function folioNum(f) {
@@ -478,12 +477,12 @@
     const folio = document.getElementById("folioInput").value.trim();
     const n = folioNum(folio);
     if (n < 1 || n > 9999) {
-      alert("El folio debe ir de E-0001 a E-9999.");
+      alert("El número del folio debe ir de 0001 a 9999.");
       return;
     }
     const tal = document.getElementById("talonarioSelect").value;
-    if (tal && tal.includes("-")) {
-      const [ini, fin] = tal.split("-");
+    if (tal && tal.includes("|")) {
+      const [ini, fin] = tal.split("|");
       if (n < folioNum(ini) || n > folioNum(fin)) {
         alert(`El folio ${folio} está fuera del talonario asignado (${ini} a ${fin}).`);
         return;
@@ -493,7 +492,7 @@
     const row = {
       timestamp: new Date().toLocaleString("es-GT", { hour12: false }),
       grupo: document.getElementById("grupoInput").value.trim(),
-      talonario: tal,
+      talonario: tal.replace("|", " a "),
       folio,
       seccion: document.getElementById("seccionSelect").value,
       nivelRack: document.getElementById("nivelRackInput").value.trim(),
@@ -515,8 +514,10 @@
 
     await postToScript({ accion: "guardar_conteo", data: row });
 
+    const prefixMatch = folio.match(/^([A-Z]+-?)/i);
+    const prefix = prefixMatch ? prefixMatch[1].toUpperCase() : "E-";
     const next = String(Math.min(9999, n + 1)).padStart(4, "0");
-    document.getElementById("folioInput").value = "E-" + next;
+    document.getElementById("folioInput").value = prefix + next;
     document.getElementById("cantidadInput").value = "";
     document.getElementById("obsInput").value = "";
     document.getElementById("captureMsg").textContent = `Guardado ${folio} en ${row.seccion}/${row.nivelRack}.`;
@@ -587,7 +588,7 @@
     const payload = {
       accion: "alerta_gabriel",
       grupo: document.getElementById("grupoInput").value.trim(),
-      talonario: document.getElementById("talonarioSelect").value,
+      talonario: document.getElementById("talonarioSelect").value.replace("|", " a "),
       folio: document.getElementById("folioInput").value.trim(),
       seccion: document.getElementById("seccionSelect").value,
       nivelRack: document.getElementById("nivelRackInput").value.trim(),
