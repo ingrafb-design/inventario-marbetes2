@@ -31,6 +31,10 @@
       padding: 16px; margin-bottom: 14px;
     }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+    .search-grid { display: grid; grid-template-columns: 220px 1fr; gap: 8px; }
+    @media (max-width: 600px) {
+      .search-grid { grid-template-columns: 1fr; }
+    }
     label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
     input, select, textarea {
       width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--border);
@@ -45,7 +49,7 @@
     .chip.active { background: var(--yellow); color: #111; border-color: var(--yellow); font-weight: 700; }
     .suggestions {
       position: relative; background: #0d1620; border: 1px solid var(--border);
-      border-radius: 8px; max-height: 220px; overflow-y: auto; margin-top: 4px;
+      border-radius: 8px; max-height: 260px; overflow-y: auto; margin-top: 4px;
     }
     .suggestion-item { padding: 8px 10px; cursor: pointer; border-bottom: 1px solid #1d2c3d; font-size: 13px; }
     .suggestion-item:hover { background: var(--blue); }
@@ -140,7 +144,12 @@
 
     <div style="margin-top:12px;">
       <label>Buscador predictivo SKU / Descripción (6,000+ ítems)</label>
-      <input id="skuSearch" placeholder="Escribe código SKU (ej. 001001) o palabra clave..." oninput="renderSuggestions()" />
+      <div class="search-grid">
+        <select id="familiaFilter" onchange="renderSuggestions()">
+          <option value="">Todas las familias</option>
+        </select>
+        <input id="skuSearch" placeholder="Escribe código SKU (ej. 001001, #012) o palabra clave..." oninput="renderSuggestions()" />
+      </div>
       <div id="suggestionsBox" class="suggestions hidden"></div>
     </div>
 
@@ -271,6 +280,7 @@
   ]);
   let scriptUrl = localStorage.getItem("inv_script_url") || DEFAULT_SCRIPT_URL;
   let sinCodActive = false;
+  let suggestionsLimit = 50;
 
   // Variables para foto de emergencia
   let emFotoBase64 = "";
@@ -282,6 +292,7 @@
       updateSyncBadge();
       renderPeopleChips();
       renderSections();
+      renderFamilyFilter();
       renderTalonarios();
       renderMonitor();
       const tickClock = () => {
@@ -355,6 +366,21 @@
     sel.innerHTML = sections.map(s => `<option value="${s}">${s}</option>`).join("");
   }
 
+  function renderFamilyFilter() {
+    const sel = document.getElementById("familiaFilter");
+    if (!sel) return;
+    const current = sel.value;
+    const familias = [...new Set(
+      catalog.map((it) => String(it.familia || "").trim()).filter(Boolean)
+    )].sort((a, b) => a.localeCompare(b, "es"));
+
+    sel.innerHTML =
+      `<option value="">Todas las familias</option>` +
+      familias.map((f) => `<option value="${f}">${f}</option>`).join("");
+
+    if (familias.includes(current)) sel.value = current;
+  }
+
   function renderTalonarios() {
     const sel = document.getElementById("talonarioSelect");
     sel.innerHTML = talonarios.map(t => `<option value="${t.inicio}|${t.fin}">${t.grupo} (${t.inicio} a ${t.fin})</option>`).join("");
@@ -384,62 +410,98 @@
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase()
+      .replace(/\s+/g, " ")
       .trim();
   }
 
   function normalizeCode_(val) {
-    // Conserva los ceros a la izquierda (ej. 001001) y quita solo espacios/símbolos
-    return normalizeSearch_(val).replace(/[^a-z0-9]/g, "");
+    // Conserva ceros a la izquierda y caracteres útiles como # y - para búsquedas de código
+    return normalizeSearch_(val).replace(/[^a-z0-9#-]/g, "");
   }
 
-  function renderSuggestions() {
+  function renderSuggestions(expand = false) {
     if (sinCodActive) return;
+    if (expand) suggestionsLimit += 100;
+    else suggestionsLimit = 50;
+
     const rawQ = document.getElementById("skuSearch").value || "";
+    const selectedFam = normalizeSearch_(document.getElementById("familiaFilter")?.value || "");
     const q = normalizeSearch_(rawQ);
     const qCode = normalizeCode_(rawQ);
+    const qAlnum = q.replace(/[^a-z0-9]/g, "");
     const box = document.getElementById("suggestionsBox");
 
-    if (q.length < 1 || !catalog.length) {
+    if (!catalog.length || (q.length < 1 && !selectedFam)) {
       box.classList.add("hidden");
       return;
     }
 
     const tokens = q.split(/\s+/).filter(Boolean);
-    const matches = [];
+    const scored = [];
 
-    for (let i = 0; i < catalog.length && matches.length < 30; i++) {
+    for (let i = 0; i < catalog.length; i++) {
       const it = catalog[i];
-      const codeRaw = String(it.codigo || "");
-      const codeNorm = normalizeSearch_(codeRaw);
-      const codeAlnum = normalizeCode_(codeRaw);
-      const descNorm = normalizeSearch_(it.descripcion);
       const famNorm = normalizeSearch_(it.familia);
-      const fullText = `${codeNorm} ${descNorm} ${famNorm}`;
+      if (selectedFam && famNorm !== selectedFam) continue;
 
-      const matchByCode =
-        qCode.length > 0 && (codeAlnum.includes(qCode) || codeNorm.includes(q));
-      const matchByTokens = tokens.every((t) => fullText.includes(t));
+      const codeRaw = String(it.codigo || "");
+      const descRaw = String(it.descripcion || "");
+      const famRaw = String(it.familia || "");
 
-      if (matchByCode || matchByTokens) {
-        matches.push(it);
-      }
+      const codeNorm = normalizeSearch_(codeRaw);
+      const descNorm = normalizeSearch_(descRaw);
+      const fullNorm = `${codeNorm} ${descNorm} ${famNorm}`;
+
+      const codeCompact = normalizeCode_(codeRaw);
+      const fullCompact = normalizeCode_(`${codeRaw} ${descRaw} ${famRaw}`);
+      const codeAlnum = codeNorm.replace(/[^a-z0-9]/g, "");
+      const fullAlnum = fullNorm.replace(/[^a-z0-9]/g, "");
+
+      const exactLiteral =
+        (q && (codeNorm === q || codeCompact === qCode)) ||
+        (qAlnum && codeAlnum === qAlnum);
+
+      const prefixLiteral =
+        (q && (codeNorm.startsWith(q) || codeCompact.startsWith(qCode))) ||
+        (qAlnum && codeAlnum.startsWith(qAlnum));
+
+      const includesLiteral =
+        (q && fullNorm.includes(q)) ||
+        (qCode && fullCompact.includes(qCode)) ||
+        (qAlnum && fullAlnum.includes(qAlnum));
+
+      const tokenMatches = tokens.filter((t) => {
+        const tCompact = normalizeCode_(t);
+        const tAlnum = t.replace(/[^a-z0-9]/g, "");
+        return (
+          fullNorm.includes(t) ||
+          (tCompact && fullCompact.includes(tCompact)) ||
+          (tAlnum && fullAlnum.includes(tAlnum))
+        );
+      });
+
+      const allTokens = tokens.length ? tokenMatches.length === tokens.length : true;
+      const someTokens = tokens.length > 1 && tokenMatches.length > 0;
+
+      if (q.length > 0 && !includesLiteral && !allTokens && !someTokens) continue;
+
+      let score = 0;
+      if (exactLiteral) score += 1200;
+      else if (prefixLiteral) score += 700;
+      else if (includesLiteral) score += 400;
+      if (allTokens) score += 150;
+      score += tokenMatches.length * 25;
+
+      scored.push({ it, score });
     }
 
-    // Prioriza coincidencias exactas o por prefijo respetando ceros a la izquierda
-    matches.sort((a, b) => {
-      const aCode = normalizeCode_(a.codigo);
-      const bCode = normalizeCode_(b.codigo);
-      const aExact = qCode && aCode === qCode ? 0 : 1;
-      const bExact = qCode && bCode === qCode ? 0 : 1;
-      if (aExact !== bExact) return aExact - bExact;
+    scored.sort((a, b) => b.score - a.score);
 
-      const aStarts = qCode && aCode.startsWith(qCode) ? 0 : 1;
-      const bStarts = qCode && bCode.startsWith(qCode) ? 0 : 1;
-      return aStarts - bStarts;
-    });
+    const total = scored.length;
+    const visible = scored.slice(0, suggestionsLimit);
 
-    box.innerHTML = matches
-      .map((it) => {
+    const itemsHtml = visible
+      .map(({ it }) => {
         const encoded = encodeURIComponent(JSON.stringify(it));
         return `<div class="suggestion-item" onclick="selectCatalog(this)" data-sku="${encoded}">
           <strong>${it.codigo || "SIN-COD"}</strong> · ${it.descripcion || ""} <span style="color:#9FB0C0;">(${it.familia || ""} · ${it.medida || ""})</span>
@@ -447,7 +509,17 @@
       })
       .join("");
 
-    box.classList.toggle("hidden", matches.length === 0);
+    const moreHtml =
+      total > visible.length
+        ? `<div class="suggestion-item" style="text-align:center;color:#FFC72C;font-weight:700;" onclick="renderSuggestions(true)">
+            Mostrando ${visible.length} de ${total} coincidencias — Cargar más
+          </div>`
+        : total > 0
+          ? `<div style="padding:6px 10px;font-size:12px;color:#9FB0C0;">${total} coincidencias</div>`
+          : "";
+
+    box.innerHTML = itemsHtml + moreHtml;
+    box.classList.toggle("hidden", total === 0);
   }
 
   function selectCatalog(el) {
@@ -680,6 +752,7 @@
           medida: String(row[idxMed] ?? "").trim()
         })).filter((x) => x.codigo || x.descripcion);
 
+        renderFamilyFilter();
         document.getElementById("catalogMsg").textContent = `Cargados ${catalog.length} ítems desde .xlsx.`;
         if (catalog.length) {
           await postToScript({ accion: "importar_catalogo", items: catalog });
@@ -730,6 +803,7 @@
           descripcion: String(r[2] ?? ""),
           medida: String(r[3] ?? "")
         }));
+        renderFamilyFilter();
       }
       updateSyncBadge("Conectado a Drive");
     } catch (err) {
