@@ -525,7 +525,7 @@
   function selectCatalog(el) {
     const it = JSON.parse(decodeURIComponent(el.dataset.sku));
     document.getElementById("familiaInput").value = it.familia || "";
-    document.getElementById("codigoInput").value = it.codigo || "";
+    document.getElementById("codigoInput").value = String(it.codigo || "");
     document.getElementById("descripcionInput").value = it.descripcion || "";
     document.getElementById("medidaInput").value = it.medida || "";
     document.getElementById("suggestionsBox").classList.add("hidden");
@@ -546,7 +546,7 @@
   }
 
   async function saveCount() {
-    const folio = document.getElementById("folioInput").value.trim();
+    const folio = String(document.getElementById("folioInput").value || "").trim();
     const n = folioNum(folio);
     if (n < 1 || n > 9999) {
       alert("El número del folio debe ir de 0001 a 9999.");
@@ -565,11 +565,11 @@
       timestamp: new Date().toLocaleString("es-GT", { hour12: false }),
       grupo: document.getElementById("grupoInput").value.trim(),
       talonario: tal.replace("|", " a "),
-      folio,
+      folio: String(folio),
       seccion: document.getElementById("seccionSelect").value,
-      nivelRack: document.getElementById("nivelRackInput").value.trim(),
+      nivelRack: String(document.getElementById("nivelRackInput").value || "").trim(),
       familia: document.getElementById("familiaInput").value.trim(),
-      codigoSku: document.getElementById("codigoInput").value.trim() || (sinCodActive ? "SIN-COD" : ""),
+      codigoSku: String(document.getElementById("codigoInput").value || "").trim() || (sinCodActive ? "SIN-COD" : ""),
       descripcion: document.getElementById("descripcionInput").value.trim(),
       cantidadFisica: document.getElementById("cantidadInput").value,
       medida: document.getElementById("medidaInput").value.trim(),
@@ -661,9 +661,9 @@
       accion: "alerta_gabriel",
       grupo: document.getElementById("grupoInput").value.trim(),
       talonario: document.getElementById("talonarioSelect").value.replace("|", " a "),
-      folio: document.getElementById("folioInput").value.trim(),
+      folio: String(document.getElementById("folioInput").value || "").trim(),
       seccion: document.getElementById("seccionSelect").value,
-      nivelRack: document.getElementById("nivelRackInput").value.trim(),
+      nivelRack: String(document.getElementById("nivelRackInput").value || "").trim(),
       motivo,
       detalle,
       fotoBase64: emFotoBase64 || "",
@@ -765,7 +765,13 @@
   }
 
   function exportXLSX() {
-    const ws = XLSX.utils.json_to_sheet(counts);
+    const safeRows = counts.map((r) => ({
+      ...r,
+      folio: String(r.folio ?? ""),
+      nivelRack: String(r.nivelRack ?? ""),
+      codigoSku: String(r.codigoSku ?? "")
+    }));
+    const ws = XLSX.utils.json_to_sheet(safeRows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "CONTEOS");
     XLSX.writeFile(wb, `CONTEO_GENERAL_${new Date().toISOString().slice(0,10)}.xlsx`);
@@ -787,10 +793,22 @@
       if (Array.isArray(json.conteos) && json.conteos.length > 1) {
         const [, ...rows] = json.conteos;
         counts = rows.map(r => ({
-          timestamp: r[0], grupo: r[1], talonario: r[2], folio: r[3], seccion: r[4], nivelRack: r[5],
-          familia: r[6], codigoSku: r[7], descripcion: r[8], cantidadFisica: r[9], medida: r[10],
-          estadoEnvase: r[11], observaciones: r[12],
-          esEmergenciaSinCod: r[13] === "SI", estadoAlertaGabriel: r[14], validadoOk: r[15] === "SI"
+          timestamp: String(r[0] ?? ""),
+          grupo: String(r[1] ?? ""),
+          talonario: String(r[2] ?? ""),
+          folio: String(r[3] ?? ""),
+          seccion: String(r[4] ?? ""),
+          nivelRack: String(r[5] ?? ""),
+          familia: String(r[6] ?? ""),
+          codigoSku: String(r[7] ?? ""),
+          descripcion: String(r[8] ?? ""),
+          cantidadFisica: r[9] ?? "",
+          medida: String(r[10] ?? ""),
+          estadoEnvase: String(r[11] ?? ""),
+          observaciones: String(r[12] ?? ""),
+          esEmergenciaSinCod: String(r[13] ?? "") === "SI",
+          estadoAlertaGabriel: String(r[14] ?? ""),
+          validadoOk: String(r[15] ?? "") === "SI"
         })).reverse();
         try { localStorage.setItem("inv_counts_v2", JSON.stringify(counts)); } catch (_) {}
         renderMonitor();
@@ -821,15 +839,15 @@
     await postToScript({
       accion: "agregar_seccion",
       seccion: sec,
-      nivel: document.getElementById("newNivel").value.trim(),
+      nivel: String(document.getElementById("newNivel").value || "").trim(),
       descripcion: document.getElementById("newSecDesc").value.trim()
     });
   }
 
   async function assignTalonario() {
     const grupo = document.getElementById("talGrupo").value.trim();
-    const inicio = document.getElementById("talInicio").value.trim();
-    const fin = document.getElementById("talFin").value.trim();
+    const inicio = String(document.getElementById("talInicio").value || "").trim();
+    const fin = String(document.getElementById("talFin").value || "").trim();
     if (!grupo || !inicio || !fin) return;
     talonarios.push({ id: "T-" + (talonarios.length + 1), grupo, inicio, fin });
     try { localStorage.setItem("inv_tal_v2", JSON.stringify(talonarios)); } catch (_) {}
