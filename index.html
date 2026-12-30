@@ -14,6 +14,7 @@
       --blue-hover: #1D4ED8;
       --yellow: #EAB308;
       --red: #DC2626;
+      --green: #16A34A;
       --text: #FFFFFF;
       --muted: #94A3B8;
       --border: #243550;
@@ -21,7 +22,7 @@
     }
     * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 0; }
     body { background: var(--bg); color: var(--text); padding-bottom: 30px; }
-    
+
     header {
       position: sticky; top: 0; z-index: 20; background: #080D18;
       border-bottom: 1px solid var(--border); padding: 10px 14px;
@@ -36,7 +37,7 @@
     .sync-indicator .dot { width: 6px; height: 6px; border-radius: 50%; background: #22C55E; display: inline-block; }
     .sync-indicator.error .dot { background: var(--red); }
 
-    .tabs { display: flex; gap: 6px; background: #0E1726; padding: 4px; border-radius: 10px; border: 1px solid var(--border); }
+    .tabs { display: flex; gap: 6px; background: #0E1726; padding: 4px; border-radius: 10px; border: 1px solid var(--border); flex-wrap: wrap; }
     .tabs button, .btn {
       border: none; background: transparent; color: var(--muted);
       padding: 8px 12px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 13px;
@@ -68,10 +69,32 @@
       color: var(--muted); margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;
     }
 
+    /* Barra de estado del conteo */
+    .progress-box {
+      background: var(--input-bg); border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px 12px; margin-bottom: 12px;
+    }
+    .progress-header {
+      display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+      margin-bottom: 6px; font-size: 12px;
+    }
+    .progress-pct { font-size: 16px; font-weight: 800; color: #38BDF8; }
+    .progress-track {
+      width: 100%; height: 10px; background: #1E293B; border-radius: 999px; overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%; width: 0%; background: linear-gradient(90deg, var(--blue), #22C55E);
+      transition: width 0.25s ease; border-radius: 999px;
+    }
+    .progress-meta {
+      display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; font-size: 11px; color: var(--muted);
+    }
+    .progress-meta strong { color: var(--text); }
+
     .form-group { margin-bottom: 10px; }
     .form-group:last-child { margin-bottom: 0; }
     label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; font-weight: 500; }
-    
+
     input, select, textarea {
       width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--border);
       background: var(--input-bg); color: var(--text); font-size: 13px; outline: none;
@@ -82,7 +105,7 @@
 
     .inline-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .triple-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
-    
+
     .group-top { display: flex; align-items: center; justify-content: space-between; width: 100%; }
     .group-toggle-btn { font-size: 11px; color: var(--blue); background: none; border: none; cursor: pointer; }
     .pill-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
@@ -111,11 +134,9 @@
     }
 
     .footer-actions { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; gap: 10px; }
-    
+
     .switch-container { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12px; user-select: none; }
-    .switch {
-      position: relative; display: inline-block; width: 34px; height: 20px;
-    }
+    .switch { position: relative; display: inline-block; width: 34px; height: 20px; }
     .switch input { opacity: 0; width: 0; height: 0; }
     .slider {
       position: absolute; cursor: pointer; inset: 0; background-color: #334155;
@@ -129,14 +150,14 @@
     input:checked + .slider:before { transform: translateX(14px); background-color: #080D18; }
 
     table { width: 100%; border-collapse: collapse; font-size: 12px; }
-    th, td { padding: 8px; border-bottom: 1px solid var(--border); text-align: left; }
+    th, td { padding: 8px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
     th { color: var(--muted); font-weight: 600; }
     tr.emerg { background: rgba(220, 38, 38, 0.15); }
     .badge-red { background: var(--red); padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 700; }
     .hidden { display: none; }
     .status-msg { font-size: 12px; color: var(--yellow); margin-top: 6px; text-align: center; }
+    .config-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
 
-    /* Modal Emergencia */
     .modal-backdrop {
       position: fixed; inset: 0; background: rgba(0, 0, 0, 0.75);
       display: none; align-items: center; justify-content: center;
@@ -164,7 +185,7 @@
   </div>
   <div class="tabs">
     <button id="tabCapture" class="active" type="button" onclick="switchTab('capture')">Capturar</button>
-    <button id="tabMonitor" type="button" onclick="switchTab('monitor')">Monitor (<span id="countRows">0</span>)</button>
+    <button id="tabMonitor" type="button" onclick="switchTab('monitor')">Monitor (<span id="countRows">0</span> · <span id="tabPct">0%</span>)</button>
     <button id="tabConfig" type="button" onclick="switchTab('config')">Talonarios / Catálogo</button>
   </div>
 </header>
@@ -189,7 +210,7 @@
       </div>
       <div class="form-group">
         <label>Talonario asignado</label>
-        <select id="talonarioSelect"></select>
+        <select id="talonarioSelect" onchange="updateProgressUI()"></select>
       </div>
       <div class="inline-row">
         <div class="form-group">
@@ -200,6 +221,9 @@
           <label>Hora automática (bloqueada)</label>
           <input id="horaAuto" disabled style="opacity:0.7;" />
         </div>
+      </div>
+      <div style="font-size:11px; color:var(--muted); margin-top:4px;">
+        Avance talonario: <strong id="captureProgressText" style="color:#38BDF8;">0%</strong>
       </div>
     </div>
 
@@ -283,6 +307,26 @@
 
   <!-- VISTA MONITOR -->
   <section id="view-monitor" class="section-card hidden">
+    <!-- Barra de Estado del Conteo -->
+    <div class="progress-box">
+      <div class="progress-header">
+        <div>
+          <strong id="progressTitle">Estado del Conteo</strong>
+          <span id="progressRange" style="margin-left:6px; font-size:11px; color:var(--muted);"></span>
+        </div>
+        <div id="progressPct" class="progress-pct">0%</div>
+      </div>
+      <div class="progress-track">
+        <div id="progressBarFill" class="progress-fill"></div>
+      </div>
+      <div class="progress-meta">
+        <span>Capturados en rango: <strong id="statCaptured">0</strong> / <strong id="statTotal">0</strong></span>
+        <span>Total registros: <strong id="statAll">0</strong></span>
+        <span>OK: <strong id="statOk" style="color:#22C55E;">0</strong></span>
+        <span>SIN-COD: <strong id="statEmerg" style="color:#F87171;">0</strong></span>
+      </div>
+    </div>
+
     <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;margin-bottom:10px;">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <input id="filterText" placeholder="Filtrar SKU, folio, grupo..." oninput="renderMonitor()" style="width:180px; padding:6px 10px;" />
@@ -290,9 +334,10 @@
           <input type="checkbox" id="filterEmerg" onchange="renderMonitor()" style="width:auto;" /> Solo SIN-COD
         </label>
       </div>
-      <div style="display:flex;gap:6px;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
         <button class="btn" type="button" style="padding:6px 10px; font-size:11px;" onclick="syncFromSheets()">Actualizar</button>
         <button class="btn btn-export" type="button" style="padding:6px 10px; font-size:11px;" onclick="exportXLSX()">Exportar .XLSX</button>
+        <button class="btn btn-emergency" type="button" style="padding:6px 10px; font-size:11px;" onclick="resetMonitorAndSheet()">Reiniciar</button>
       </div>
     </div>
     <div style="overflow-x:auto;">
@@ -405,6 +450,7 @@
       renderSections();
       renderFamilyFilter();
       renderTalonarios();
+      updateProgressUI();
       renderMonitor();
       const tickClock = () => {
         document.getElementById("horaAuto").value = new Date().toLocaleString("es-GT", { hour12: false });
@@ -441,7 +487,10 @@
       document.getElementById("view-" + t).classList.toggle("hidden", t !== tab);
       document.getElementById("tab" + t.charAt(0).toUpperCase() + t.slice(1)).classList.toggle("active", t === tab);
     });
-    if (tab === "monitor") renderMonitor();
+    if (tab === "monitor") {
+      updateProgressUI();
+      renderMonitor();
+    }
   }
 
   function lockAdmin() {
@@ -503,6 +552,7 @@
   function renderTalonarios() {
     const sel = document.getElementById("talonarioSelect");
     sel.innerHTML = talonarios.map(t => `<option value="${t.inicio}|${t.fin}">${t.grupo} (${t.inicio} a ${t.fin})</option>`).join("");
+    updateProgressUI();
   }
 
   function formatFolio(el) {
@@ -512,6 +562,63 @@
   function folioNum(f) {
     const n = parseInt((f || "").replace(/\D/g, ""), 10);
     return Number.isNaN(n) ? -1 : n;
+  }
+
+  function formatTimestampDisplay_(ts) {
+    const s = String(ts || "").trim();
+    if (!s) return "";
+    if (s.includes("T")) {
+      return s.replace("T", " ").replace(/\.\d+Z?$/i, "").replace(/Z$/i, "");
+    }
+    return s;
+  }
+
+  function updateProgressUI() {
+    const talVal = document.getElementById("talonarioSelect")?.value || "";
+    const [ini, fin] = talVal.includes("|") ? talVal.split("|") : ["", ""];
+    const nIni = folioNum(ini);
+    const nFin = folioNum(fin);
+    const hasRange = nIni > 0 && nFin >= nIni;
+    const totalRange = hasRange ? (nFin - nIni + 1) : 0;
+
+    const foliosInRange = new Set();
+    let okCount = 0;
+    let emergCount = 0;
+
+    for (let i = 0; i < counts.length; i++) {
+      const r = counts[i];
+      const isEm = Boolean(r.esEmergenciaSinCod || r.codigoSku === "SIN-COD");
+      if (isEm) emergCount++;
+      else okCount++;
+
+      const fn = folioNum(r.folio);
+      if (hasRange && fn >= nIni && fn <= nFin) {
+        foliosInRange.add(String(r.folio || "").trim().toUpperCase());
+      }
+    }
+
+    const captured = hasRange ? foliosInRange.size : counts.length;
+    const pct = hasRange && totalRange > 0
+      ? Math.min(100, Math.round((captured / totalRange) * 100))
+      : 0;
+
+    const pctText = hasRange ? `${pct}%` : `${counts.length} reg.`;
+    document.getElementById("tabPct").textContent = hasRange ? `${pct}%` : String(counts.length);
+    document.getElementById("captureProgressText").textContent = hasRange
+      ? `${pct}% (${captured}/${totalRange})`
+      : `${counts.length} registros`;
+
+    document.getElementById("progressPct").textContent = hasRange ? `${pct}%` : "—";
+    document.getElementById("progressRange").textContent = hasRange ? `(${ini} a ${fin})` : "(Sin rango numérico)";
+    document.getElementById("progressBarFill").style.width = `${hasRange ? pct : 0}%`;
+    document.getElementById("progressBarFill").style.background =
+      pct >= 100 ? "var(--green)" : "linear-gradient(90deg, var(--blue), #22C55E)";
+
+    document.getElementById("statCaptured").textContent = String(captured);
+    document.getElementById("statTotal").textContent = String(totalRange);
+    document.getElementById("statAll").textContent = String(counts.length);
+    document.getElementById("statOk").textContent = String(okCount);
+    document.getElementById("statEmerg").textContent = String(emergCount);
   }
 
   function toggleSinCodSwitch(el) {
@@ -661,7 +768,7 @@
     document.getElementById("codigoInput").value = String(it.codigo || "");
     document.getElementById("descripcionInput").value = it.descripcion || "";
     document.getElementById("medidaInput").value = it.medida || "";
-    
+
     const metaPill = document.getElementById("productMetaPill");
     metaPill.classList.remove("hidden");
     metaPill.innerHTML = `<span>SKU: ${it.codigo}</span> <span>•</span> <span>${it.familia}</span> <span>•</span> <span>${it.medida}</span>`;
@@ -721,6 +828,7 @@
 
     counts.unshift(row);
     try { localStorage.setItem("inv_counts_v2", JSON.stringify(counts)); } catch (_) {}
+    updateProgressUI();
     renderMonitor();
 
     await postToScript({ accion: "guardar_conteo", data: row });
@@ -841,16 +949,34 @@
       return `${r.grupo} ${r.folio} ${r.seccion} ${r.nivelRack} ${r.codigoSku} ${r.descripcion}`.toLowerCase().includes(q);
     });
     document.getElementById("countRows").textContent = counts.length;
+    updateProgressUI();
     document.getElementById("monitorBody").innerHTML = filtered.map(r => {
       const isEm = r.esEmergenciaSinCod || r.codigoSku === "SIN-COD";
       return `<tr class="${isEm ? "emerg" : ""}">
-        <td>${r.timestamp || ""}</td><td>${r.grupo || ""}</td><td>${r.folio || ""}</td>
+        <td>${formatTimestampDisplay_(r.timestamp)}</td><td>${r.grupo || ""}</td><td>${r.folio || ""}</td>
         <td>${r.seccion || ""} / ${r.nivelRack || ""}</td>
         <td>${r.codigoSku || ""}</td><td>${r.descripcion || ""}</td>
         <td>${r.cantidadFisica || ""}</td><td>${r.medida || ""}</td>
         <td>${isEm ? '<span class="badge-red">SIN-COD</span>' : ""}</td>
       </tr>`;
     }).join("");
+  }
+
+  async function resetMonitorAndSheet() {
+    const pin = prompt("PIN de administración para reiniciar el Monitor y CONTEOS:");
+    if (pin !== ADMIN_PIN) {
+      alert("PIN incorrecto.");
+      return;
+    }
+    if (!confirm("Esto vaciará el Monitor local y los registros de CONTEOS en Sheets (manteniendo encabezados). ¿Continuar?")) {
+      return;
+    }
+    counts = [];
+    try { localStorage.removeItem("inv_counts_v2"); } catch (_) {}
+    updateProgressUI();
+    renderMonitor();
+    await postToScript({ accion: "limpiar_conteos" });
+    updateSyncBadge("CONTEOS reiniciado");
   }
 
   function importCatalogXLSX(evt) {
@@ -951,6 +1077,7 @@
           validadoOk: String(r[15] ?? "") === "SI"
         })).reverse();
         try { localStorage.setItem("inv_counts_v2", JSON.stringify(counts)); } catch (_) {}
+        updateProgressUI();
         renderMonitor();
       }
       if (Array.isArray(json.catalogo) && json.catalogo.length > 1) {
