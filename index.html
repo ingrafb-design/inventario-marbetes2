@@ -69,7 +69,6 @@
       color: var(--muted); margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;
     }
 
-    /* Barra de estado del conteo */
     .progress-box {
       background: var(--input-bg); border: 1px solid var(--border); border-radius: 10px;
       padding: 10px 12px; margin-bottom: 12px;
@@ -209,7 +208,7 @@
         <div class="pill-row hidden" id="personasChips"></div>
       </div>
       <div class="form-group">
-        <label>Talonario asignado</label>
+        <label>Talonario asignado (pausado / libre)</label>
         <select id="talonarioSelect" onchange="updateProgressUI()"></select>
       </div>
       <div class="inline-row">
@@ -307,7 +306,6 @@
 
   <!-- VISTA MONITOR -->
   <section id="view-monitor" class="section-card hidden">
-    <!-- Barra de Estado del Conteo -->
     <div class="progress-box">
       <div class="progress-header">
         <div>
@@ -419,6 +417,9 @@
   const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxmTuZT6wNg4Yd5F46lfASzJoaYvVwjuJ1PDIq_N__JirqHB7-NNZhg9zl1BjnXmQ67CA/exec";
   const ADMIN_PIN = "2026";
   const PEOPLE = ["Tito", "Alejandro", "Rony", "Isaac", "Claudia", "Josué", "Ruben", "Gabriel"];
+
+  // Interruptor rápido para pausar/activar la validación estricta del talonario
+  const VALIDAR_TALONARIO_ACTIVO = false;
 
   function readStorage(key, fallback) {
     try {
@@ -551,7 +552,14 @@
 
   function renderTalonarios() {
     const sel = document.getElementById("talonarioSelect");
-    sel.innerHTML = talonarios.map(t => `<option value="${t.inicio}|${t.fin}">${t.grupo} (${t.inicio} a ${t.fin})</option>`).join("");
+    const libreOption = `<option value="LIBRE">Libre / Sin validar talonario</option>`;
+    const itemsOption = talonarios
+      .map(t => `<option value="${t.inicio}|${t.fin}">${t.grupo} (${t.inicio} a ${t.fin})</option>`)
+      .join("");
+    sel.innerHTML = libreOption + itemsOption;
+    if (!VALIDAR_TALONARIO_ACTIVO) {
+      sel.value = "LIBRE";
+    }
     updateProgressUI();
   }
 
@@ -574,11 +582,11 @@
   }
 
   function updateProgressUI() {
-    const talVal = document.getElementById("talonarioSelect")?.value || "";
+    const talVal = document.getElementById("talonarioSelect")?.value || "LIBRE";
     const [ini, fin] = talVal.includes("|") ? talVal.split("|") : ["", ""];
     const nIni = folioNum(ini);
     const nFin = folioNum(fin);
-    const hasRange = nIni > 0 && nFin >= nIni;
+    const hasRange = VALIDAR_TALONARIO_ACTIVO && talVal !== "LIBRE" && nIni > 0 && nFin >= nIni;
     const totalRange = hasRange ? (nFin - nIni + 1) : 0;
 
     const foliosInRange = new Set();
@@ -602,17 +610,16 @@
       ? Math.min(100, Math.round((captured / totalRange) * 100))
       : 0;
 
-    const pctText = hasRange ? `${pct}%` : `${counts.length} reg.`;
     document.getElementById("tabPct").textContent = hasRange ? `${pct}%` : String(counts.length);
     document.getElementById("captureProgressText").textContent = hasRange
       ? `${pct}% (${captured}/${totalRange})`
-      : `${counts.length} registros`;
+      : `Modo libre (${counts.length} reg.)`;
 
-    document.getElementById("progressPct").textContent = hasRange ? `${pct}%` : "—";
-    document.getElementById("progressRange").textContent = hasRange ? `(${ini} a ${fin})` : "(Sin rango numérico)";
-    document.getElementById("progressBarFill").style.width = `${hasRange ? pct : 0}%`;
+    document.getElementById("progressPct").textContent = hasRange ? `${pct}%` : "Libre";
+    document.getElementById("progressRange").textContent = hasRange ? `(${ini} a ${fin})` : "(Validación pausada)";
+    document.getElementById("progressBarFill").style.width = `${hasRange ? pct : 100}%`;
     document.getElementById("progressBarFill").style.background =
-      pct >= 100 ? "var(--green)" : "linear-gradient(90deg, var(--blue), #22C55E)";
+      !hasRange ? "var(--blue)" : (pct >= 100 ? "var(--green)" : "linear-gradient(90deg, var(--blue), #22C55E)");
 
     document.getElementById("statCaptured").textContent = String(captured);
     document.getElementById("statTotal").textContent = String(totalRange);
@@ -794,23 +801,27 @@
   async function saveCount() {
     const folio = String(document.getElementById("folioInput").value || "").trim();
     const n = folioNum(folio);
-    if (n < 1 || n > 9999) {
-      alert("El número del folio debe ir de 0001 a 9999.");
-      return;
-    }
     const tal = document.getElementById("talonarioSelect").value;
-    if (tal && tal.includes("|")) {
-      const [ini, fin] = tal.split("|");
-      if (n < folioNum(ini) || n > folioNum(fin)) {
-        alert(`El folio ${folio} está fuera del talonario asignado (${ini} a ${fin}).`);
+
+    // Validación de talonario desactivada temporalmente para conteo rápido
+    if (VALIDAR_TALONARIO_ACTIVO) {
+      if (n < 1 || n > 9999) {
+        alert("El número del folio debe ir de 0001 a 9999.");
         return;
+      }
+      if (tal && tal !== "LIBRE" && tal.includes("|")) {
+        const [ini, fin] = tal.split("|");
+        if (n < folioNum(ini) || n > folioNum(fin)) {
+          alert(`El folio ${folio} está fuera del talonario asignado (${ini} a ${fin}).`);
+          return;
+        }
       }
     }
 
     const row = {
       timestamp: new Date().toLocaleString("es-GT", { hour12: false }),
       grupo: document.getElementById("grupoInput").value.trim(),
-      talonario: tal.replace("|", " a "),
+      talonario: tal === "LIBRE" ? "" : tal.replace("|", " a "),
       folio: String(folio),
       seccion: document.getElementById("seccionSelect").value,
       nivelRack: String(document.getElementById("nivelRackInput").value || "").trim(),
@@ -833,10 +844,12 @@
 
     await postToScript({ accion: "guardar_conteo", data: row });
 
-    const prefixMatch = folio.match(/^([A-Z]+-?)/i);
-    const prefix = prefixMatch ? prefixMatch[1].toUpperCase() : "E-";
-    const next = String(Math.min(9999, n + 1)).padStart(4, "0");
-    document.getElementById("folioInput").value = prefix + next;
+    if (n > 0) {
+      const prefixMatch = folio.match(/^([A-Z]+-?)/i);
+      const prefix = prefixMatch ? prefixMatch[1].toUpperCase() : "E-";
+      const next = String(Math.min(9999, n + 1)).padStart(4, "0");
+      document.getElementById("folioInput").value = prefix + next;
+    }
     document.getElementById("cantidadInput").value = "";
     document.getElementById("obsInput").value = "";
     document.getElementById("skuSearch").value = "";
@@ -845,7 +858,6 @@
     document.getElementById("captureMsg").textContent = `Guardado ${folio} en ${row.seccion}/${row.nivelRack}.`;
   }
 
-  /* --- Emergencia Gabriel con Fotografía --- */
   function triggerEmergency() {
     document.getElementById("emDetalle").value = document.getElementById("descripcionInput").value.trim();
     document.getElementById("emergencyModal").style.display = "flex";
@@ -907,10 +919,11 @@
     const motivo = document.getElementById("emMotivo").value.trim() || "EMERGENCIA";
     const detalle = document.getElementById("emDetalle").value.trim();
     const tieneFoto = Boolean(emFotoBase64);
+    const talVal = document.getElementById("talonarioSelect").value;
     const payload = {
       accion: "alerta_gabriel",
       grupo: document.getElementById("grupoInput").value.trim(),
-      talonario: document.getElementById("talonarioSelect").value.replace("|", " a "),
+      talonario: talVal === "LIBRE" ? "" : talVal.replace("|", " a "),
       folio: String(document.getElementById("folioInput").value || "").trim(),
       seccion: document.getElementById("seccionSelect").value,
       nivelRack: String(document.getElementById("nivelRackInput").value || "").trim(),
